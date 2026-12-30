@@ -154,7 +154,7 @@ details.note p { margin: 0 0 8px; }
   'use strict';
   var app = document.getElementById('app');
   var DATA = null;
-  var S = { tab: 'tests', run: null, noteOpen: null };
+  var S = { tab: 'tests', run: null, noteOpen: null, saved: null };
   var best = {};
   var BEST_KEY = 'chem9-best-v1';
 
@@ -162,13 +162,16 @@ details.note p { margin: 0 0 8px; }
   function saveBest() { try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) {} }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   function snap() { return { tab: S.tab, noteOpen: S.noteOpen, run: S.run ? { tid: S.run.tid, ids: S.run.ids, idx: S.run.idx, score: S.run.score, wrong: S.run.wrong, retry: S.run.retry } : null }; }
-  function sync() { try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(snap); } catch (e) {} }
+  function pauseRun(r) { if (r && r.answered) { r.idx++; r.answered = false; } }
+  var RUN_KEY = 'chem9-run-v1';
+  function saveRun() { try { if (S.run && S.run.idx < S.run.ids.length) localStorage.setItem(RUN_KEY, JSON.stringify(S.run)); else localStorage.removeItem(RUN_KEY); } catch (e) {} }
+  function sync() { saveRun(); try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(snap); } catch (e) {} }
   function testById(id) { return DATA.tests.filter(function (t) { return t.id === id; })[0]; }
   function sameSet(a, b) { if (a.length !== b.length) return false; var s = a.slice().sort().join(','), t = b.slice().sort().join(','); return s === t; }
 
   /* ---------- tabs ---------- */
   document.querySelectorAll('.tab').forEach(function (b) {
-    b.addEventListener('click', function () { S.run = null; S.tab = b.dataset.tab; location.hash = S.tab === 'notes' ? '#notes' : '#tests'; render(); });
+    b.addEventListener('click', function () { pauseRun(S.run); sync(); S.tab = b.dataset.tab; location.hash = S.tab === 'notes' ? '#notes' : '#tests'; render(); });
   });
   function setTabUI() {
     document.querySelectorAll('.tab').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === S.tab ? 'true' : 'false'); });
@@ -176,7 +179,9 @@ details.note p { margin: 0 0 8px; }
 
   /* ---------- home ---------- */
   function renderHome() {
-    var h = '<h2 class="section">Выбери тему</h2><div class="grid">';
+    var h = '';
+    if (S.saved) { var st0 = testById(S.saved.tid); h += '<button class="card" id="resume" style="width:100%;margin-bottom:14px"><span class="num">Продолжить</span><span class="ttl">Тест ' + st0.id + '. ' + esc(st0.title) + '</span><span class="meta">Вопрос ' + (S.saved.idx + 1) + ' из ' + S.saved.ids.length + '</span></button>'; }
+    h += '<h2 class="section">Выбери тему</h2><div class="grid">';
     DATA.tests.forEach(function (t) {
       var b = best[t.id], n = t.qs.length, badge = '';
       var pct = b ? Math.round(100 * b.score / b.total) : 0;
@@ -187,13 +192,15 @@ details.note p { margin: 0 0 8px; }
     });
     h += '</div>';
     app.innerHTML = h;
-    app.querySelectorAll('.card').forEach(function (c) { c.addEventListener('click', function () { startRun(+c.dataset.t); }); });
+    app.querySelectorAll('.card[data-t]').forEach(function (c) { c.addEventListener('click', function () { S.saved = null; startRun(+c.dataset.t); }); });
+    var rb = document.getElementById('resume');
+    if (rb) rb.addEventListener('click', function () { S.run = S.saved; S.saved = null; render(); sync(); });
   }
 
   /* ---------- run ---------- */
   function startRun(tid, ids, retry) {
     var t = testById(tid);
-    S.run = { tid: tid, ids: ids || t.qs.map(function (q, i) { return i; }), idx: 0, score: 0, wrong: [], retry: !!retry };
+    S.run = { tid: tid, ids: ids || t.qs.map(function (q, i) { return i; }), idx: 0, score: 0, wrong: [], retry: !!retry, answered: false };
     renderQuestion(); sync();
   }
 
@@ -219,10 +226,11 @@ details.note p { margin: 0 0 8px; }
     var body = document.getElementById('qbody'), act = document.getElementById('act'), fb = document.getElementById('fb');
 
     function nextBtn() {
+      run.answered = true; sync();
       var last = run.idx + 1 >= run.ids.length;
       act.innerHTML = '<button class="btn" id="next">' + (last ? 'Результат' : 'Дальше') + '</button>';
       var nb = document.getElementById('next');
-      nb.addEventListener('click', function () { run.idx++; renderQuestion(); sync(); window.scrollTo(0, 0); });
+      nb.addEventListener('click', function () { run.answered = false; run.idx++; renderQuestion(); sync(); window.scrollTo(0, 0); });
       nb.focus();
     }
     function finish(ok, msg) {
@@ -362,13 +370,14 @@ details.note p { margin: 0 0 8px; }
 
   function render() {
     setTabUI();
-    if (S.run) return renderQuestion();
+    if (S.run && S.tab === 'tests') return renderQuestion();
     if (S.tab === 'notes') renderNotes(); else renderHome();
   }
 
   function start(saved) {
     (window.__DATA ? Promise.resolve(window.__DATA) : fetch('data.json').then(function (r) { return r.json(); })).then(function (d) {
       DATA = d; loadBest();
+      try { var sv = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); if (sv && testById(sv.tid) && sv.ids && sv.idx < sv.ids.length) { pauseRun(sv); if (sv.idx < sv.ids.length) S.saved = sv; } } catch (e) {}
       if (saved && saved.tab) {
         S.tab = saved.tab; S.noteOpen = saved.noteOpen == null ? null : saved.noteOpen;
         if (saved.run && testById(saved.run.tid)) S.run = saved.run;
@@ -378,7 +387,7 @@ details.note p { margin: 0 0 8px; }
   }
   window.addEventListener('hashchange', function () {
     var want = location.hash === '#notes' ? 'notes' : 'tests';
-    if (DATA && want !== S.tab) { S.run = null; S.tab = want; render(); }
+    if (DATA && want !== S.tab) { pauseRun(S.run); sync(); S.tab = want; render(); }
   });
   var hot = window.claude && window.claude.hot;
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
