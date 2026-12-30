@@ -162,7 +162,7 @@ details.note p { margin: 0 0 8px; }
   function saveBest() { try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) {} }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   function snap() { return { tab: S.tab, noteOpen: S.noteOpen, run: S.run ? { tid: S.run.tid, ids: S.run.ids, idx: S.run.idx, score: S.run.score, wrong: S.run.wrong, retry: S.run.retry } : null }; }
-  function pauseRun(r) { if (r && r.answered) { r.idx++; r.answered = false; } }
+  function pauseRun(r) { if (r && r.answered) { var w = r.wrong.indexOf(r.ids[r.idx]); if (w >= 0) r.wrong.splice(w, 1); else r.score--; r.answered = false; } }
   var RUN_KEY = 'chem9-run-v1';
   function saveRun() { try { if (S.run && S.run.idx < S.run.ids.length) localStorage.setItem(RUN_KEY, JSON.stringify(S.run)); else localStorage.removeItem(RUN_KEY); } catch (e) {} }
   function sync() { saveRun(); try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(snap); } catch (e) {} }
